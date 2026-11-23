@@ -1,0 +1,45 @@
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+.pytest_cache/
+
+# Virtual environment
+venv/
+.venv/
+env/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+
+# Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Generated reports
+reports/*.csv
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Dataset files (if private or large)
+dataset/raw/
+dataset/processed/
+
+# Build and cache files
+*.keras.tmp
+*.pkl.tmp
