@@ -3,7 +3,6 @@ from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pathlib import Path
-from io import BytesIO
 import pandas as pd
 import numpy as np
 import joblib
@@ -90,8 +89,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "http://localhost:5173",
-        "http://127.0.0.1:5173"
-        "https://warrantyguard-ai.netlify.app/"
+        "http://127.0.0.1:5173",
+        "https://warrantyguard-ai.netlify.app"
     ],
     allow_credentials=False,
     allow_methods=["*"],
@@ -104,7 +103,7 @@ app.add_middleware(
 
 def prepare_features(df):
 
-    df = df.copy()
+    # Work with the uploaded DataFrame without copying it.
 
     # Convert date columns
     date_columns = [
@@ -223,48 +222,73 @@ async def predict(file: UploadFile = File(...)):
         )
 
     try:
-        contents = await file.read()
-
-        if not contents:
-            raise ValueError("Uploaded file is empty.")
-
-        df = pd.read_csv(BytesIO(contents))
+        df = pd.read_csv(file.file)
 
         if df.empty:
             raise ValueError("CSV contains no records.")
 
+        
         X = prepare_features(df)
 
-        # Preprocessing
-        X_processed = preprocessor.transform(X)
+        # Process predictions in small batches
+        BATCH_SIZE = 32
 
-        # Isolation Forest
-        if_predictions = isolation_forest.predict(X_processed)
-        if_scores = isolation_forest.decision_function(X_processed)
-
-        # Autoencoder input
-        if hasattr(X_processed, "toarray"):
-            X_dense = X_processed.toarray().astype("float32")
-        else:
-            X_dense = np.asarray(X_processed, dtype="float32")
+        if_predictions_list = []
+        if_scores_list = []
+        errors_list = []
 
         expected_dim = autoencoder.input_shape[-1]
 
-        if X_dense.shape[1] != expected_dim:
-            raise ValueError(
-                f"Autoencoder expects {expected_dim} features, "
-                f"received {X_dense.shape[1]}."
+        for start in range(0, len(X), BATCH_SIZE):
+
+            end = min(start + BATCH_SIZE, len(X))
+
+            X_batch = X.iloc[start:end]
+
+            # Preprocessing
+            X_processed = preprocessor.transform(X_batch)
+
+            # Isolation Forest
+            batch_predictions = isolation_forest.predict(X_processed)
+            batch_scores = isolation_forest.decision_function(X_processed)
+
+            # Convert only the current batch to dense format
+            if hasattr(X_processed, "toarray"):
+                X_dense = X_processed.toarray().astype(
+                    np.float32, copy=False
+                )
+            else:
+                X_dense = np.asarray(
+                    X_processed, dtype=np.float32
+                )
+
+            if X_dense.shape[1] != expected_dim:
+                raise ValueError(
+                    f"Autoencoder expects {expected_dim} features, "
+                    f"received {X_dense.shape[1]}."
+                )
+
+            # Autoencoder prediction
+            reconstructed = autoencoder.predict(
+                X_dense, batch_size=BATCH_SIZE, verbose=0
             )
 
-        # Reconstruction error
-        reconstructed = autoencoder.predict(
-            X_dense, verbose=0
-        )
+            batch_errors = np.mean(
+                np.square(X_dense - reconstructed),
+                axis=1
+            )
 
-        errors = np.mean(
-            np.square(X_dense - reconstructed),
-            axis=1
-        )
+            if_predictions_list.append(batch_predictions)
+            if_scores_list.append(batch_scores)
+            errors_list.append(batch_errors)
+
+            del X_processed, X_dense, reconstructed
+
+        # Combine batch outputs
+        if_predictions = np.concatenate(if_predictions_list)
+        if_scores = np.concatenate(if_scores_list)
+        errors = np.concatenate(errors_list)
+
 
         # Results
         results = pd.DataFrame()
